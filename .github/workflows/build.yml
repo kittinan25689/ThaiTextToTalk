@@ -91,3 +91,29 @@ jobs:
           path: ${{ runner.temp }}/ThaiTextToTalk-artifact/latest.zip
           if-no-files-found: error
           retention-days: 14
+
+  publish:
+    name: Publish Dalamud repository
+    needs: build
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout main source commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+
+      - name: Download verified plugin
+        uses: actions/download-artifact@v4
+        with:
+          name: ThaiTextToTalk-windows-x64
+          path: dist
+
+      - name: Publish versioned release and pluginmaster.json
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/publish_plugin.py dist/latest.zip

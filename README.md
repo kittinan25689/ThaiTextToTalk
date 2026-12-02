@@ -2,7 +2,21 @@
 
 ปลั๊กอิน Dalamud สำหรับ FFXIV ที่อ่านข้อความแปลไทยจากฐานข้อมูล Echoglossian และส่งไปสร้างเสียงด้วย Azure Speech โดยไม่ต้องติดตั้ง TextToTalk ตัวเดิม ไม่แก้ไขไฟล์ของเกมหรือฐานข้อมูลของ Echoglossian
 
-**สถานะ:** source code prototype ยังไม่ได้ compile ด้วย .NET/Dalamud SDK และยังไม่ได้ทดสอบในเกม ไม่ใช่ DLL พร้อมติดตั้ง
+**สถานะ:** prototype ผ่าน CI build และตรวจสอบ ZIP แล้ว แต่ยังไม่ได้ทดสอบในเกม
+
+## ติดตั้งผ่าน Dalamud
+
+เมื่อ GitHub Actions เผยแพร่เวอร์ชันแรกสำเร็จ ให้เปิด `/xlsettings` > Experimental > Custom Plugin Repositories แล้วเพิ่ม:
+
+```text
+https://raw.githubusercontent.com/kittinan25689/ThaiTextToTalk/refs/heads/main/pluginmaster.json
+```
+
+กด + และ Save and Close จากนั้นเปิด `/xlplugins` ค้นหา ThaiTextToTalk และกด Install ต้องติดตั้ง Echoglossian และตั้งค่า Azure Speech ตามด้านล่างก่อนเปิดอ่านเสียง
+
+### การออกเวอร์ชันใหม่
+
+แก้ `Version` ใน csproj และ `AssemblyVersion` ใน manifest ให้ตรงกันและมากกว่าเวอร์ชันที่เผยแพร่ แล้ว push เข้า main. CI จะ build, ทดสอบ และเผยแพร่ ZIP ไปยัง GitHub Releases ตาม tag เวอร์ชัน พร้อมอัปเดต pluginmaster.json หลังตรวจสอบ asset แล้วเท่านั้น. Pull requests จะ build/test แต่ไม่เผยแพร่. เวอร์ชันเดิมไม่ถูกเขียนทับ และ release แรกเป็น prerelease เนื่องจากยังไม่ได้ทดสอบในเกม.
 
 ## การทำงาน
 
