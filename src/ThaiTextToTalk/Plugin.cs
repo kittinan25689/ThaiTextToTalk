@@ -41,6 +41,12 @@ public sealed class Plugin : IDalamudPlugin
     private int stableTicks;
     private volatile bool disposed;
     private bool manualTest;
+    private uint clipboardSequence;
+    private ClipboardTranslation? pendingClipboard;
+    private TaskCompletionSource<string>? clipboardSignal;
+    private string clipboardStatus = "Clipboard disabled";
+    internal string ClipboardStatus => clipboardStatus;
+    private bool UsesClipboard => settings.InputMode is "Clipboard" or "Hybrid";
 
     public string Name => "ThaiTextToTalk";
 
@@ -67,13 +73,14 @@ public sealed class Plugin : IDalamudPlugin
         ipc = pi.GetIpcSubscriber<string, object>("ThaiTextToTalk.Dialogue.v1");
         ipc.Subscribe(OnIpc);
         commands.AddHandler(Command, new CommandInfo(OnCommand) { HelpMessage = "config | on | off | stop | test | female | male | achara | status" });
+        ResetClipboard();
         framework.Update += OnUpdate;
     }
 
     private void OpenSettings() => settingsWindow.IsOpen = true;
     internal string DatabaseStatus => File.Exists(dbPath) ? "Echoglossian database found." : "Database not found. Check Echoglossian or set a full database path.";
     internal void SetEnabled(bool value) { settings.Enabled = value; ApplySettings(); }
-    internal void StopSpeech() { CancelActive(); status = "Stopped"; }
+    internal void StopSpeech() { CancelActive(); pendingClipboard = null; clipboardSignal = null; status = "Stopped"; }
     internal void ApplySettings(bool restart = true)
     {
         dbPath = string.IsNullOrWhiteSpace(settings.DbPath) ? defaultDbPath : settings.DbPath.Trim();
@@ -143,7 +150,7 @@ public sealed class Plugin : IDalamudPlugin
             case "male": settings.Engine = "Azure"; settings.AzureVoice = "th-TH-NiwatNeural"; ApplySettings(); break;
             case "achara": settings.Engine = "Azure"; settings.AzureVoice = "th-TH-AcharaNeural"; ApplySettings(); break;
             case "test": TestSpeech(); break;
-            case "status": chat.Print($"[ThaiTTT] Enabled: {settings.Enabled}; Engine: {settings.Engine}; {DatabaseStatus}; {Status}"); break;
+            case "status": chat.Print($"[ThaiTTT] Enabled: {settings.Enabled}; Engine: {settings.Engine}; Input: {settings.InputMode}; {DatabaseStatus}; {ClipboardStatus}; {Status}"); break;
             default: OpenSettings(); break;
         }
     }
@@ -153,6 +160,7 @@ public sealed class Plugin : IDalamudPlugin
         if (disposed) return;
         if (manualTest)
         {
+            if (UsesClipboard) clipboardSequence = WindowsClipboard.GetClipboardSequenceNumber();
             if (activeTask is { IsCompleted: false }) return;
             manualTest = false;
             while (ipcEvents.TryDequeue(out _)) { }
@@ -172,10 +180,14 @@ public sealed class Plugin : IDalamudPlugin
             if (visible != candidate)
             {
                 candidate = visible; stableTicks = 1;
+                pendingClipboard = null;
+                clipboardSignal = null;
                 // Interrupt old speech immediately when a new line appears.
                 if (visible != current) CancelActive();
+                ObserveClipboard(visible);
                 return;
             }
+            ObserveClipboard(visible);
             stableTicks = Math.Min(stableTicks + 1, 2);
             if (stableTicks < 2 || visible == current) return;
             current = visible;
@@ -184,9 +196,50 @@ public sealed class Plugin : IDalamudPlugin
             var options = settings.Snapshot();
             if (!options.Ready) { status = "Configure speech engine."; return; }
             var lookup = cache;
-            Start(token => LookupAndSpeakAsync(visible, lookup, options, token));
+            var mode = settings.InputMode;
+            clipboardSignal = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            if (pendingClipboard is { } record && record.Matches(visible))
+                clipboardSignal.TrySetResult(record.Text);
+            pendingClipboard = null;
+            var incoming = clipboardSignal.Task;
+            Start(token => LookupAndSpeakAsync(visible, lookup, mode, incoming, options, token));
         }
         catch (Exception ex) { log.Warning($"[ThaiTTT] Dialogue read failed: {ex.GetType().Name}"); Reset(); }
+    }
+
+    private void ResetClipboard()
+    {
+        pendingClipboard = null;
+        clipboardSignal = null;
+        if (UsesClipboard && settings.Enabled && !settings.UseIpc)
+        {
+            // Ignore clipboard text copied before enabling the feature.
+            clipboardSequence = WindowsClipboard.GetClipboardSequenceNumber();
+            clipboardStatus = "Waiting for a new matching Echoglossian clipboard record";
+        }
+        else clipboardStatus = "Clipboard disabled";
+    }
+
+    private void ObserveClipboard(Dialogue? visible)
+    {
+        if (!UsesClipboard) return;
+        var sequence = WindowsClipboard.GetClipboardSequenceNumber();
+        if (sequence == clipboardSequence) return;
+        if (visible is null) { clipboardSequence = sequence; return; }
+        if (!WindowsClipboard.TryRead(out var raw)) return;
+        // Do not mark a concurrently replaced clipboard as consumed.
+        if (sequence != WindowsClipboard.GetClipboardSequenceNumber()) return;
+        clipboardSequence = sequence;
+        var record = raw is null ? null : ClipboardTranslation.Parse(raw);
+        if (record is null || !record.Matches(visible))
+        {
+            clipboardStatus = "New clipboard value ignored (not a matching Thai dialogue)";
+            return;
+        }
+        clipboardStatus = "Matched Echoglossian Thai clipboard record";
+        if (visible == current && clipboardSignal is not null)
+            clipboardSignal.TrySetResult(record.Text);
+        else pendingClipboard = record;
     }
 
     // All game pointers are accessed only on the framework thread; no pointers leave this method.
@@ -204,28 +257,38 @@ public sealed class Plugin : IDalamudPlugin
     private static unsafe string ReadNode(AtkTextNode* node) => node == null || node->NodeText.IsEmpty
         ? "" : node->NodeText.StringPtr.AsDalamudSeString().TextValue;
 
-    private async Task LookupAndSpeakAsync(Dialogue dialogue, TranslationCache lookup, SpeechOptions options, CancellationToken token)
+    private async Task LookupAndSpeakAsync(Dialogue dialogue, TranslationCache lookup, string mode, Task<string> incoming, SpeechOptions options, CancellationToken token)
     {
         status = "Waiting for Echoglossian Thai translation";
-        // Use only Echoglossian's persisted translations, never the original game text.
-        var deadline = Environment.TickCount64 + 15000;
+        var start = Environment.TickCount64;
+        var deadline = start + 30000;
+        string? translated = null;
+        // One worker owns this visible line: first valid result wins, never both.
         while (Environment.TickCount64 < deadline)
         {
             token.ThrowIfCancellationRequested();
-            string? translated = null;
-            try { translated = lookup.Find(dialogue); }
-            catch (SqliteException ex) when (ex.SqliteErrorCode is 5 or 6) { /* transient busy/locked */ }
+            if (mode != "Database" && incoming.IsCompletedSuccessfully)
+                translated = incoming.Result;
+            if (translated is null && mode != "Clipboard" &&
+                (mode != "Hybrid" || Environment.TickCount64 - start >= 700))
+            {
+                try { translated = lookup.Find(dialogue); }
+                catch (SqliteException ex) when (ex.SqliteErrorCode is 5 or 6) { }
+                catch (SqliteException) when (mode == "Hybrid") { /* clipboard still usable */ }
+            }
             if (translated is not null)
             {
                 token.ThrowIfCancellationRequested();
                 await SpeakAsync(translated, options, token).ConfigureAwait(false);
                 return;
             }
-            await Task.Delay(350, token).ConfigureAwait(false);
+            var delay = Task.Delay(250, token);
+            if (mode == "Database") await delay.ConfigureAwait(false);
+            else await Task.WhenAny(incoming, delay).ConfigureAwait(false);
         }
         token.ThrowIfCancellationRequested();
-        status = "No cached Thai translation found for this line. Check Thai overlay and disable runtime-only dialogue context if applicable.";
-        log.Debug("[ThaiTTT] No matching cached Thai translation for current line.");
+        status = "No matching Thai translation. Check Echoglossian clipboard / database settings.";
+        log.Debug("[ThaiTTT] No matching translation for current line.");
     }
 
     private void Start(Func<CancellationToken, Task> operation)
@@ -252,7 +315,7 @@ public sealed class Plugin : IDalamudPlugin
         else _ = task.ContinueWith(_ => source.Dispose(), TaskScheduler.Default);
     }
 
-    private void Reset() { CancelActive(); candidate = current = null; stableTicks = 0; lastIpcId = null; while (ipcEvents.TryDequeue(out _)) { } }
+    private void Reset() { CancelActive(); candidate = current = null; stableTicks = 0; lastIpcId = null; ResetClipboard(); while (ipcEvents.TryDequeue(out _)) { } }
 
     public void Dispose()
     {

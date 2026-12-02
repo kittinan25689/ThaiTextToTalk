@@ -1,8 +1,8 @@
-# ThaiTextToTalk — v0.2.1 prototype
+# ThaiTextToTalk — v0.3.0 prototype
 
 ปลั๊กอิน Dalamud สำหรับ FFXIV ที่อ่านข้อความแปลไทยจากฐานข้อมูล Echoglossian และส่งไปสร้างเสียงด้วย Azure Speech โดยไม่ต้องติดตั้ง TextToTalk ตัวเดิม ไม่แก้ไขไฟล์ของเกมหรือฐานข้อมูลของ Echoglossian
 
-**สถานะ:** v0.1 ผ่าน CI; v0.2.1 แก้ packaging ของ v0.2, ใช้ native Windows DPAPI และอัปเดต SQLite bundle; ต้องผ่าน CI ก่อนเผยแพร่ และยังไม่ได้ทดสอบในเกม
+**สถานะ:** v0.2.1 ผ่าน CI; v0.3 เพิ่ม Clipboard และ Hybrid (ยังต้องผ่าน CI และทดสอบในเกม).
 
 ## ติดตั้งผ่าน Dalamud
 
@@ -18,11 +18,22 @@ https://raw.githubusercontent.com/kittinan25689/ThaiTextToTalk/refs/heads/main/p
 
 แก้ `Version` ใน csproj และ `AssemblyVersion` ใน manifest ให้ตรงกันและมากกว่าเวอร์ชันที่เผยแพร่ แล้ว push เข้า main. CI จะ build, ทดสอบ และเผยแพร่ ZIP ไปยัง GitHub Releases ตาม tag เวอร์ชัน พร้อมอัปเดต pluginmaster.json หลังตรวจสอบ asset แล้วเท่านั้น. Pull requests จะ build/test แต่ไม่เผยแพร่. เวอร์ชันเดิมไม่ถูกเขียนทับ และ release แรกเป็น prerelease เนื่องจากยังไม่ได้ทดสอบในเกม.
 
+## Clipboard และ Hybrid Mode (v0.3)
+
+1. เปิด Echoglossian เลือกภาษาไทย และติ๊ก Automatically copy the last translation to the Plugin Clipboard ใน Miscellaneous Options.
+2. เปิด `/thaittt` เลือก Translation source: **Hybrid** (แนะนำ) หรือ **Clipboard** แล้วทดสอบเสียงและเปิด Enable automatic speech.
+3. Hybrid ให้โอกาส clipboard ก่อน 700 ms แล้วค้นฐานข้อมูล หากคำแปลมาจากช่องทางใดช่องทางหนึ่งแล้ว จะอ่านเพียงครั้งเดียวต่อบรรทัดที่มองเห็น.
+4. Database เป็นค่าเริ่มต้น ไม่อ่าน clipboard. Clipboard/Hybrid อ่านเฉพาะค่าที่เพิ่งเปลี่ยนขณะ Talk/BattleTalk แสดงอยู่ และต้องตรงกับชื่อผู้พูด ข้อความต้นฉบับ และภาษาเดิมของบรรทัดนั้น รวมทั้งเป้าหมายภาษาไทย. ไม่เขียนหรือเคลียร์ clipboard ไม่บันทึกข้อความที่อ่านมา. หากใช้ Azure เฉพาะคำแปลที่ผ่านเงื่อนไขจะถูกส่งไปยัง Azure.
+5. ไม่รับประกันการรับทุกบรรทัด: Echoglossian v4 คัดลอกข้อมูลหลัง persistence สำเร็จเท่านั้น; cache hit หรือ runtime-only อาจไม่มีเหตุการณ์ clipboard. Clipboard format อาจเปลี่ยนตามรุ่น; ไม่ใช่ IPC และไม่สามารถยืนยันตัวผู้ส่งจาก clipboard ได้. Hybrid ใช้ SQLite เป็น fallback.
+6. ดู Clipboard status ในหน้าต่างตั้งค่า. หากไม่พบ record ให้ลองบทสนทนาใหม่ขณะที่เปิดฟังก์ชันทั้งสองปลั๊กอิน และปิด Experimental IPC.
+
+อ้างอิง [TalkMessage format](https://github.com/lokinmodar/Echoglossian/blob/v4-series/EFCoreSqlite/Models/TalkMessage.cs), [persistence clipboard](https://github.com/lokinmodar/Echoglossian/blob/v4-series/DBHelpers/DialoguePersistenceOperations.cs).
+
 ## การทำงาน
 
 - ตรวจสอบบทสนทนา NPC ที่กำลังแสดง (Talk และ _BattleTalk) บน framework thread ทุก 150 ms
 - จับคู่ข้อความต้นฉบับ ชื่อผู้พูด ภาษาต้นฉบับ และภาษาเป้าหมาย `th` ใน `Echoglossian.db` แบบ read-only
-- หากยังไม่มีคำแปล รอและตรวจซ้ำขณะบทสนทนายังปรากฏอยู่ สูงสุด 15 วินาที
+- หากยังไม่มีคำแปล รอและตรวจซ้ำขณะบทสนทนายังปรากฏอยู่ สูงสุด 30 วินาที
 - ส่งเฉพาะคำแปลที่มีตัวอักษรไทยไปยัง Azure Speech (ไม่ส่งชื่อ NPC/ข้อความต้นฉบับแยกต่างหาก)
 - ยกเลิกเสียงและคำขอก่อนหน้าเมื่อบทสนทนาเปลี่ยน ไม่พูดซ้ำสำหรับข้อความเดิมที่ยังเปิดอยู่
 - ปิดเป็นค่าเริ่มต้น ต้องเปิดเอง; ไม่มีการบันทึก API key ลงใน source code

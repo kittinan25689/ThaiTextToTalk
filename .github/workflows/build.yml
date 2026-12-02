@@ -65,6 +65,9 @@ jobs:
         shell: pwsh
         run: dotnet run --project tests/WindowsCredentialsSmoke/WindowsCredentialsSmoke.csproj -c Release
 
+      - name: Test clipboard parser and matching
+        run: dotnet run --project tests/ClipboardSmoke/ClipboardSmoke.csproj -c Release
+
       - name: Build Release DLL
         run: dotnet build "$env:PROJECT" --configuration Release --no-restore
 

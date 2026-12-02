@@ -16,7 +16,7 @@ internal sealed class SettingsWindow : Window
     {
         this.plugin = plugin;
         this.settings = settings;
-        Size = new Vector2(560, 530);
+        Size = new Vector2(590, 700);
         SizeCondition = ImGuiCond.FirstUseEver;
     }
 
@@ -73,15 +73,25 @@ internal sealed class SettingsWindow : Window
         if (ImGui.SliderInt("Speed", ref rate, -5, 5)) { settings.Rate = rate; plugin.ApplySettings(false); }
         ImGui.Separator();
         ImGui.TextWrapped("Echoglossian integration");
+        if (ImGui.BeginCombo("Translation source", settings.UseIpc ? "Experimental IPC" : settings.InputMode))
+        {
+            foreach (var mode in new[] { "Database", "Clipboard", "Hybrid" })
+                if (ImGui.Selectable(mode, !settings.UseIpc && settings.InputMode == mode))
+                { settings.UseIpc = false; settings.InputMode = mode; plugin.ApplySettings(); }
+            ImGui.EndCombo();
+        }
+        ImGui.TextWrapped("Clipboard / Hybrid: enable Automatically copy the last translation to the Plugin Clipboard in Echoglossian.");
+        ImGui.TextWrapped("Opt-in: reads new clipboard values only during visible dialogue. Only matching Thai Echoglossian records are spoken; other contents are ignored, never logged or sent. Azure sends the accepted translation to Azure.");
+        ImGui.TextWrapped(plugin.ClipboardStatus);
         var path = settings.DbPath;
         if (ImGui.InputText("Database override", ref path, 1024)) settings.DbPath = path;
         if (ImGui.Button("Apply / Save settings")) plugin.ApplySettings();
         ImGui.TextWrapped(plugin.DatabaseStatus);
-        ImGui.TextWrapped("If the voice test works but dialogue is silent, check the Thai overlay and database status.");
+        ImGui.TextWrapped("If voice test works but dialogue is silent, check the translation source and Thai overlay.");
         var ipc = settings.UseIpc;
         if (ImGui.Checkbox("Experimental IPC (requires compatible publisher)", ref ipc))
         { settings.UseIpc = ipc; plugin.ApplySettings(); }
-        ImGui.TextWrapped("Leave IPC OFF with stock Echoglossian. Enable Thai Talk / BattleTalk overlay. Runtime-only translations may not be saved to the database.");
+        ImGui.TextWrapped("Leave IPC OFF with stock Echoglossian. Enable Thai Talk / BattleTalk overlay. Cached or runtime-only translations may not trigger clipboard updates. Hybrid falls back to the database.");
         if (ImGui.Button("Test Thai voice")) plugin.TestSpeech();
         ImGui.SameLine();
         if (ImGui.Button("Stop")) plugin.StopSpeech();

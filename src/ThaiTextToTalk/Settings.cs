@@ -18,6 +18,8 @@ public sealed class Settings : IPluginConfiguration
     public int Rate { get; set; }
     public string DbPath { get; set; } = "";
     public bool UseIpc { get; set; }
+    // Database is the default; clipboard access is explicitly opt-in.
+    public string InputMode { get; set; } = "Database";
 
     internal string GetKey()
     {
