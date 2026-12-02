@@ -1,0 +1,93 @@
+name: Build ThaiTextToTalk DLL
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build and test (Windows x64)
+    runs-on: windows-latest
+    timeout-minutes: 20
+    env:
+      PROJECT: src/ThaiTextToTalk/ThaiTextToTalk.csproj
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      DOTNET_NOLOGO: '1'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up .NET 10
+        uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Test SQLite query
+        run: python tests/test_cache_query.py
+
+      - name: Download Dalamud development assemblies
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $zip = Join-Path $env:RUNNER_TEMP 'dalamud.zip'
+          $dir = Join-Path $env:RUNNER_TEMP 'dalamud-dev'
+          Invoke-WebRequest -Uri 'https://goatcorp.github.io/dalamud-distrib/latest.zip' -OutFile $zip
+          Expand-Archive -Path $zip -DestinationPath $dir -Force
+          $dll = Get-ChildItem -LiteralPath $dir -Recurse -File -Filter 'Dalamud.dll' | Select-Object -First 1
+          if (-not $dll) { throw 'Dalamud.dll not found in the development archive.' }
+          if (-not (Test-Path (Join-Path $dll.DirectoryName 'FFXIVClientStructs.dll'))) {
+            throw 'FFXIVClientStructs.dll not found alongside Dalamud.dll.'
+          }
+          "DALAMUD_HOME=$($dll.DirectoryName)" >> $env:GITHUB_ENV
+          Write-Host "Dalamud assembly version: $([Reflection.AssemblyName]::GetAssemblyName($dll.FullName).Version)"
+
+      - name: Restore NuGet packages
+        run: dotnet restore "$env:PROJECT"
+
+      - name: Build Release DLL
+        run: dotnet build "$env:PROJECT" --configuration Release --no-restore
+
+      - name: Verify and stage plugin package
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:GITHUB_WORKSPACE 'src/ThaiTextToTalk/bin/Release'
+          $package = Get-ChildItem -LiteralPath $root -Recurse -File -Filter 'latest.zip' | Select-Object -First 1
+          if (-not $package) { throw 'DalamudPackager did not produce latest.zip.' }
+          $stage = Join-Path $env:RUNNER_TEMP 'ThaiTextToTalk-artifact'
+          $verify = Join-Path $env:RUNNER_TEMP 'ThaiTextToTalk-verify'
+          New-Item -ItemType Directory -Path $stage -Force | Out-Null
+          Expand-Archive -Path $package.FullName -DestinationPath $verify -Force
+          foreach ($file in @('ThaiTextToTalk.dll', 'ThaiTextToTalk.json', 'Microsoft.Data.Sqlite.dll', 'e_sqlite3.dll', 'NAudio.Core.dll', 'NAudio.WinMM.dll')) {
+            if (-not (Get-ChildItem -LiteralPath $verify -Recurse -File -Filter $file | Select-Object -First 1)) {
+              throw "Missing required file in plugin package: $file"
+            }
+          }
+          Copy-Item -LiteralPath $package.FullName -Destination (Join-Path $stage 'latest.zip')
+          Write-Host "Verified plugin package: $($package.FullName)"
+          Get-ChildItem -LiteralPath $verify -Recurse -File | ForEach-Object { Write-Host $_.FullName }
+
+      - name: Upload plugin artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ThaiTextToTalk-windows-x64
+          path: ${{ runner.temp }}/ThaiTextToTalk-artifact/latest.zip
+          if-no-files-found: error
+          retention-days: 14
