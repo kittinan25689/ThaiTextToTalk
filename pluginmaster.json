@@ -1,0 +1,28 @@
+[
+  {
+    "Author": "ThaiTextToTalk contributors",
+    "Name": "ThaiTextToTalk",
+    "InternalName": "ThaiTextToTalk",
+    "AssemblyVersion": "0.1.0.0",
+    "Description": "Read cached Thai dialogue translations from Echoglossian and speak them using Azure Speech.",
+    "Punchline": "Thai NPC dialogue voice companion for Echoglossian.",
+    "ApplicableVersion": "any",
+    "DalamudApiLevel": 15,
+    "Tags": [
+      "tts",
+      "thai",
+      "translation",
+      "accessibility"
+    ],
+    "RepoUrl": "https://github.com/kittinan25689/ThaiTextToTalk",
+    "DownloadLinkInstall": "https://github.com/kittinan25689/ThaiTextToTalk/releases/download/v0.1.0.0/latest.zip",
+    "DownloadLinkUpdate": "https://github.com/kittinan25689/ThaiTextToTalk/releases/download/v0.1.0.0/latest.zip",
+    "DownloadLinkTesting": "https://github.com/kittinan25689/ThaiTextToTalk/releases/download/v0.1.0.0/latest.zip",
+    "TestingAssemblyVersion": "0.1.0.0",
+    "LastUpdated": 1796219420,
+    "IsHide": false,
+    "IsTestingExclusive": false,
+    "DownloadCount": 0,
+    "AcceptsFeedback": true
+  }
+]
