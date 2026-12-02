@@ -1,4 +1,8 @@
 using Dalamud.Game.Command;
+using Dalamud.Interface.Windowing;
+using Dalamud.Plugin.Ipc;
+using System.Collections.Concurrent;
+using System.Text.Json;
 using Dalamud.Plugin;
 using Dalamud.Plugin.Services;
 using Dalamud.Utility;
@@ -16,17 +20,26 @@ public sealed class Plugin : IDalamudPlugin
     private readonly ICommandManager commands;
     private readonly IChatGui chat;
     private readonly IPluginLog log;
-    private readonly TranslationCache cache;
+    private TranslationCache cache;
+    private readonly IDalamudPluginInterface pi;
+    private readonly Settings settings;
+    private readonly WindowSystem windows = new("ThaiTextToTalk");
+    private readonly SettingsWindow settingsWindow;
+    private readonly ICallGateSubscriber<string, object> ipc;
+    private readonly ConcurrentQueue<string> ipcEvents = new();
+    private string? lastIpcId;
+    private volatile string status = "Ready";
+    internal string Status => status;
     private readonly AzureSpeech speech = new();
-    private readonly string dbPath;
+    private string dbPath;
+    private readonly string defaultDbPath;
+    private readonly int? engine;
     private CancellationTokenSource? active;
     private Task? activeTask;
     private Dialogue? candidate, current;
     private long nextPoll;
     private int stableTicks;
-    private bool enabled;
     private bool disposed;
-    private string voice = "th-TH-PremwadeeNeural";
 
     public string Name => "ThaiTextToTalk";
 
@@ -35,38 +48,108 @@ public sealed class Plugin : IDalamudPlugin
     {
         this.framework = framework; this.gui = gui; this.client = client;
         this.commands = commands; this.chat = chat; this.log = log;
-        dbPath = Environment.GetEnvironmentVariable("THAITTT_ECHO_DB") ??
+        this.pi = pi;
+        settings = pi.GetPluginConfig() as Settings ?? new Settings();
+        if (string.IsNullOrEmpty(settings.ProtectedKey) && !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("THAITTT_AZURE_KEY")) && settings.Engine == "Windows")
+        { settings.Engine = "Azure"; settings.Region = Environment.GetEnvironmentVariable("THAITTT_AZURE_REGION") ?? settings.Region; }
+        defaultDbPath = Environment.GetEnvironmentVariable("THAITTT_ECHO_DB") ??
             Path.GetFullPath(Path.Combine(pi.GetPluginConfigDirectory(), "..", "Echoglossian", "Echoglossian.db"));
-        int? engine = int.TryParse(Environment.GetEnvironmentVariable("THAITTT_ECHO_ENGINE"), out var id) ? id : null;
+        dbPath = string.IsNullOrWhiteSpace(settings.DbPath) ? defaultDbPath : settings.DbPath;
+        engine = int.TryParse(Environment.GetEnvironmentVariable("THAITTT_ECHO_ENGINE"), out var id) ? id : null;
         cache = new TranslationCache(dbPath, engine);
-        commands.AddHandler(Command, new CommandInfo(OnCommand) { HelpMessage = "on | off | stop | test | female | male | achara | status" });
+        settingsWindow = new SettingsWindow(this, settings);
+        windows.AddWindow(settingsWindow);
+        pi.UiBuilder.Draw += windows.Draw;
+        pi.UiBuilder.OpenConfigUi += OpenSettings;
+        pi.UiBuilder.OpenMainUi += OpenSettings;
+        ipc = pi.GetIpcSubscriber<string, object>("ThaiTextToTalk.Dialogue.v1");
+        ipc.Subscribe(OnIpc);
+        commands.AddHandler(Command, new CommandInfo(OnCommand) { HelpMessage = "config | on | off | stop | test | female | male | achara | status" });
         framework.Update += OnUpdate;
+    }
+
+    private void OpenSettings() => settingsWindow.IsOpen = true;
+    internal string DatabaseStatus => File.Exists(dbPath) ? "Echoglossian database found." : "Database not found. Check Echoglossian or set a full database path.";
+    internal void SetEnabled(bool value) { settings.Enabled = value; ApplySettings(); }
+    internal void StopSpeech() { CancelActive(); status = "Stopped"; }
+    internal void ApplySettings(bool restart = true)
+    {
+        dbPath = string.IsNullOrWhiteSpace(settings.DbPath) ? defaultDbPath : settings.DbPath.Trim();
+        cache = new TranslationCache(dbPath, engine);
+        if (restart) Reset();
+        try { pi.SavePluginConfig(settings); } catch { status = "Could not save settings."; }
+    }
+    internal void SaveCredentials(string key)
+    {
+        try { if (!string.IsNullOrWhiteSpace(key)) settings.SetKey(key); ApplySettings(); }
+        catch { status = "Could not encrypt credentials."; }
+    }
+    internal void ClearCredentials() { settings.ProtectedKey = ""; ApplySettings(); }
+    internal void TestSpeech()
+    {
+        var options = settings.Snapshot();
+        if (!options.Ready) { status = "Configure Azure key and region."; return; }
+        Start(token => SpeakAsync("สวัสดี นักรบแห่งแสง ยินดีต้อนรับสู่การผจญภัยครั้งใหม่", options, token));
+    }
+
+    private Task SpeakAsync(string text, SpeechOptions options, CancellationToken token)
+    {
+        if (!ThaiText.ContainsThai(text)) return Task.CompletedTask;
+        status = "Speaking Thai";
+        return options.Engine == "Windows" ? WindowsSpeech.SpeakAsync(text, options, token) : speech.SpeakAsync(text, options, token);
+    }
+
+    private void OnIpc(string json)
+    {
+        if (disposed || json is null || json.Length > 32000) return;
+        if (ipcEvents.Count < 100) ipcEvents.Enqueue(json);
+    }
+
+    private void ProcessIpc()
+    {
+        while (ipcEvents.TryDequeue(out var json))
+        {
+            if (!settings.Enabled || !settings.UseIpc) continue;
+            try
+            {
+                using var doc = JsonDocument.Parse(json);
+                var root = doc.RootElement;
+                var id = root.GetProperty("lineId").GetString();
+                if (root.GetProperty("kind").GetString() == "clear")
+                { if (id == lastIpcId) { lastIpcId = null; StopSpeech(); } continue; }
+                if (root.GetProperty("kind").GetString() != "dialogue" || root.GetProperty("language").GetString() != "th") continue;
+                var text = root.GetProperty("text").GetString();
+                if (string.IsNullOrWhiteSpace(id) || id == lastIpcId || string.IsNullOrWhiteSpace(text) || !ThaiText.ContainsThai(text)) continue;
+                var options = settings.Snapshot();
+                if (!options.Ready) { status = "Configure speech engine."; continue; }
+                lastIpcId = id;
+                Start(token => SpeakAsync(text, options, token));
+            }
+            catch (Exception ex) when (ex is JsonException or KeyNotFoundException or InvalidOperationException) { }
+        }
     }
 
     private void OnCommand(string command, string args)
     {
         switch (args.Trim().ToLowerInvariant())
         {
-            case "on":
-                if (!speech.IsConfigured) { chat.Print("[ThaiTTT] Configure Azure Speech first."); return; }
-                enabled = true; Reset(); chat.Print("[ThaiTTT] Enabled."); break;
-            case "off": enabled = false; Reset(); chat.Print("[ThaiTTT] Disabled."); break;
-            case "stop": CancelActive(); break; // suppress the current line until it changes
-            case "female": voice = "th-TH-PremwadeeNeural"; chat.Print("[ThaiTTT] Premwadee selected."); break;
-            case "male": voice = "th-TH-NiwatNeural"; chat.Print("[ThaiTTT] Niwat selected."); break;
-            case "achara": voice = "th-TH-AcharaNeural"; chat.Print("[ThaiTTT] Achara selected."); break;
-            case "test":
-                if (!speech.IsConfigured) { chat.Print("[ThaiTTT] Configure Azure Speech first."); return; }
-                Start(token => speech.SpeakAsync("สวัสดี นักรบแห่งแสง ยินดีต้อนรับสู่การผจญภัยครั้งใหม่", voice, token)); break;
-            default:
-                chat.Print($"[ThaiTTT] Enabled: {enabled}; Azure: {speech.IsConfigured}; DB: {File.Exists(dbPath)}; Voice: {voice}");
-                chat.Print("[ThaiTTT] /thaittt on | off | stop | test | female | male | achara | status"); break;
+            case "on": SetEnabled(true); chat.Print("[ThaiTTT] Enabled."); break;
+            case "off": SetEnabled(false); chat.Print("[ThaiTTT] Disabled."); break;
+            case "stop": StopSpeech(); break;
+            case "female": settings.Engine = "Azure"; settings.AzureVoice = "th-TH-PremwadeeNeural"; ApplySettings(); break;
+            case "male": settings.Engine = "Azure"; settings.AzureVoice = "th-TH-NiwatNeural"; ApplySettings(); break;
+            case "achara": settings.Engine = "Azure"; settings.AzureVoice = "th-TH-AcharaNeural"; ApplySettings(); break;
+            case "test": TestSpeech(); break;
+            case "status": chat.Print($"[ThaiTTT] Enabled: {settings.Enabled}; Engine: {settings.Engine}; {DatabaseStatus}; {Status}"); break;
+            default: OpenSettings(); break;
         }
     }
 
     private void OnUpdate(IFramework _)
     {
-        if (disposed || !enabled) return;
+        if (disposed) return;
+        ProcessIpc();
+        if (!settings.Enabled || settings.UseIpc) return;
         var now = Environment.TickCount64;
         if (now < nextPoll) return;
         nextPoll = now + 150;
@@ -89,8 +172,10 @@ public sealed class Plugin : IDalamudPlugin
             current = visible;
             CancelActive();
             if (visible is null) return;
-            var selectedVoice = voice;
-            Start(token => LookupAndSpeakAsync(visible, selectedVoice, token));
+            var options = settings.Snapshot();
+            if (!options.Ready) { status = "Configure speech engine."; return; }
+            var lookup = cache;
+            Start(token => LookupAndSpeakAsync(visible, lookup, options, token));
         }
         catch (Exception ex) { log.Warning($"[ThaiTTT] Dialogue read failed: {ex.GetType().Name}"); Reset(); }
     }
@@ -110,7 +195,7 @@ public sealed class Plugin : IDalamudPlugin
     private static unsafe string ReadNode(AtkTextNode* node) => node == null || node->NodeText.IsEmpty
         ? "" : node->NodeText.StringPtr.AsDalamudSeString().TextValue;
 
-    private async Task LookupAndSpeakAsync(Dialogue dialogue, string selectedVoice, CancellationToken token)
+    private async Task LookupAndSpeakAsync(Dialogue dialogue, TranslationCache lookup, SpeechOptions options, CancellationToken token)
     {
         // Use only Echoglossian's persisted translations, never the original game text.
         var deadline = Environment.TickCount64 + 15000;
@@ -118,16 +203,17 @@ public sealed class Plugin : IDalamudPlugin
         {
             token.ThrowIfCancellationRequested();
             string? translated = null;
-            try { translated = cache.Find(dialogue); }
+            try { translated = lookup.Find(dialogue); }
             catch (SqliteException ex) when (ex.SqliteErrorCode is 5 or 6) { /* transient busy/locked */ }
             if (translated is not null)
             {
                 token.ThrowIfCancellationRequested();
-                await speech.SpeakAsync(translated, selectedVoice, token).ConfigureAwait(false);
+                await SpeakAsync(translated, options, token).ConfigureAwait(false);
                 return;
             }
             await Task.Delay(350, token).ConfigureAwait(false);
         }
+        status = "No cached Thai translation found for this line.";
         log.Debug("[ThaiTTT] No matching cached Thai translation for current line.");
     }
 
@@ -138,9 +224,9 @@ public sealed class Plugin : IDalamudPlugin
         active = source;
         activeTask = Task.Run(async () =>
         {
-            try { await operation(source.Token).ConfigureAwait(false); }
+            try { await operation(source.Token).ConfigureAwait(false); if (!source.IsCancellationRequested && status == "Speaking Thai") status = "Ready"; }
             catch (OperationCanceledException) when (source.IsCancellationRequested) { }
-            catch (Exception ex) { log.Warning($"[ThaiTTT] Speech operation failed: {ex.GetType().Name}: {ex.Message}"); }
+            catch (Exception ex) { if (!source.IsCancellationRequested) status = ex is InvalidOperationException ? ex.Message : $"Speech failed: {ex.GetType().Name}"; log.Warning($"[ThaiTTT] Speech operation failed: {ex.GetType().Name}"); }
         });
     }
 
@@ -154,12 +240,17 @@ public sealed class Plugin : IDalamudPlugin
         else _ = task.ContinueWith(_ => source.Dispose(), TaskScheduler.Default);
     }
 
-    private void Reset() { CancelActive(); candidate = current = null; stableTicks = 0; }
+    private void Reset() { CancelActive(); candidate = current = null; stableTicks = 0; lastIpcId = null; while (ipcEvents.TryDequeue(out _)) { } }
 
     public void Dispose()
     {
         disposed = true;
         framework.Update -= OnUpdate;
+        ipc.Unsubscribe(OnIpc);
+        pi.UiBuilder.Draw -= windows.Draw;
+        pi.UiBuilder.OpenConfigUi -= OpenSettings;
+        pi.UiBuilder.OpenMainUi -= OpenSettings;
+        windows.RemoveAllWindows();
         commands.RemoveHandler(Command);
         Reset();
     }

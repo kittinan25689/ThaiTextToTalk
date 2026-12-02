@@ -1,8 +1,8 @@
-# ThaiTextToTalk — v0.1.0 prototype
+# ThaiTextToTalk — v0.2.0 prototype
 
 ปลั๊กอิน Dalamud สำหรับ FFXIV ที่อ่านข้อความแปลไทยจากฐานข้อมูล Echoglossian และส่งไปสร้างเสียงด้วย Azure Speech โดยไม่ต้องติดตั้ง TextToTalk ตัวเดิม ไม่แก้ไขไฟล์ของเกมหรือฐานข้อมูลของ Echoglossian
 
-**สถานะ:** prototype ผ่าน CI build และตรวจสอบ ZIP แล้ว แต่ยังไม่ได้ทดสอบในเกม
+**สถานะ:** v0.1 ผ่าน CI; v0.2 เพิ่ม Settings และ Windows Speech แต่ต้องผ่าน CI ก่อนเผยแพร่ และยังไม่ได้ทดสอบในเกม
 
 ## ติดตั้งผ่าน Dalamud
 
@@ -12,7 +12,7 @@
 https://raw.githubusercontent.com/kittinan25689/ThaiTextToTalk/refs/heads/main/pluginmaster.json
 ```
 
-กด + และ Save and Close จากนั้นเปิด `/xlplugins` ค้นหา ThaiTextToTalk และกด Install ต้องติดตั้ง Echoglossian และตั้งค่า Azure Speech ตามด้านล่างก่อนเปิดอ่านเสียง
+กด + และ Save and Close จากนั้นเปิด `/xlplugins` ค้นหา ThaiTextToTalk และกด Install ต้องติดตั้ง Echoglossian เลือกภาษาไทย และเปิดหน้าต่างตั้งค่าด้วย /thaittt จากนั้นเลือก Windows หรือ Azure แล้วกด Test Thai voice และ Enable automatic speech. Windows ต้องมีเสียงภาษาไทยที่ SAPI มองเห็น ไม่จำเป็นต้องใช้ API key; หาก Detect voices ไม่พบ ให้ใช้ Azure. Azure key กรอกในเกมได้ (เก็บด้วย Windows DPAPI); ไม่ต้องใช้ PowerShell. เลือกเสียง ปรับ Volume / Speed และ Save ได้ในหน้าต่าง.
 
 ### การออกเวอร์ชันใหม่
 
@@ -74,14 +74,14 @@ Region ต้องตรงกับ resource ของคุณ การใ�
 - การจับคู่ใช้ข้อความและชื่อแบบ exact match หากเกมแสดงข้อความแบบทยอยปรากฏ หรือการจัดรูปแบบ native ต่างจากข้อความในฐานข้อมูล อาจไม่พบคำแปล
 - ต้องตรวจสอบ schema, native node IDs, dependency loading และความเข้ากันได้กับ Dalamud ในเกมจริง
 - หากเปลี่ยนบรรทัดก่อนแปลหรือสร้างเสียงเสร็จ จะข้ามบรรทัดเก่าแทนการสะสมคิว; Talk ถูกให้ความสำคัญกว่า BattleTalk เมื่อเปิดพร้อมกัน
-- ยังไม่รองรับการเลือกเสียงตามเพศ NPC โดยอัตโนมัติ, UI ตั้งค่า, cutscene subtitles, การตรวจเสียงพากย์เดิม หรือ audio cache; ไม่เก็บการเลือกเสียงหลัง restart
+- ยังไม่รองรับการเลือกเสียงตามเพศ NPC โดยอัตโนมัติ, cutscene subtitles, การตรวจเสียงพากย์เดิม หรือ audio cache
 - เกมมีข้อกำหนดเรื่องโปรแกรมเสริมของบุคคลที่สาม ผู้ใช้ควรพิจารณาความเสี่ยงก่อนใช้งาน
 
-## แผนสำหรับ v0.2: IPC
+## IPC แบบทดลอง
 
 เสนอให้ผู้พัฒนา Echoglossian เพิ่ม event IPC เมื่อคำแปลของบรรทัดปัจจุบันได้รับการยืนยันแล้ว (ทั้งจาก cache และ fresh/runtime-only translation) และ event clear เมื่อปิดหน้าต่างหรือเปลี่ยนบรรทัด ควรส่ง surface, line ID, original speaker, translated speaker, translated text, target language และสถานะ visibility; ThaiTextToTalk จะรับ event นี้แทน polling ฐานข้อมูลและตรวจ language, line ID, cancellation ก่อนสังเคราะห์เสียง
 
-**ยังไม่มีการยืนยัน IPC ดังกล่าวใน Echoglossian ต้นฉบับ และยังไม่ได้สร้าง publisher หรือ subscriber** ชื่อ/รูปแบบ IPC ต้องตกลงกับ upstream ก่อนนำไปใช้งาน
+**เพิ่ม subscriber ฝั่ง ThaiTextToTalk แล้ว แต่ stock Echoglossian ยังไม่มี publisher ที่ยืนยันได้** ให้ปิด Experimental IPC ไว้ตามค่าเริ่มต้นและใช้ฐานข้อมูล. ดู [สัญญา IPC](docs/IPC.md).
 
 ## แหล่งอ้างอิง
 

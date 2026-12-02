@@ -76,7 +76,7 @@ def main():
         # gh release create will fail safely if the tag/release already exists.
         run("gh", "release", "create", tag, str(package), "--repo", repo,
             "--target", sha, "--title", f"ThaiTextToTalk {version}",
-            "--notes", "Experimental build. Requires Echoglossian, Dalamud API 15 and Azure Speech configuration. Compiled and package-verified; not tested in-game.",
+            "--notes", "Experimental build. Requires Echoglossian, Dalamud API 15 and either a Thai Windows SAPI voice or Azure Speech configuration. Compiled and package-verified; not tested in-game.",
             "--prerelease")
 
     release = json.loads(run("gh", "release", "view", tag, "--repo", repo, "--json", "assets,isDraft"))

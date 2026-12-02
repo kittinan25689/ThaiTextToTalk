@@ -12,24 +12,25 @@ internal sealed class AzureSpeech
     private static readonly SemaphoreSlim AudioGate = new(1);
     private static readonly XNamespace Ssml = "http://www.w3.org/2001/10/synthesis";
     private static readonly string[] Voices = ["th-TH-PremwadeeNeural", "th-TH-NiwatNeural", "th-TH-AcharaNeural"];
-    public bool IsConfigured => !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("THAITTT_AZURE_KEY")) &&
-        Regex.IsMatch(Environment.GetEnvironmentVariable("THAITTT_AZURE_REGION") ?? "", "^[a-z0-9]+$");
+    
 
-    public async Task SpeakAsync(string text, string voice, CancellationToken token)
+    public async Task SpeakAsync(string text, SpeechOptions options, CancellationToken token)
     {
         if (!ThaiText.ContainsThai(text)) return;
-        if (!IsConfigured) throw new InvalidOperationException("Azure Speech environment variables are missing or invalid.");
+        if (!options.Ready) throw new InvalidOperationException("Configure Azure key and region.");
+        var voice = options.Voice;
         if (!Voices.Contains(voice)) throw new ArgumentException("Unsupported voice.");
-        var region = Environment.GetEnvironmentVariable("THAITTT_AZURE_REGION")!;
-        var key = Environment.GetEnvironmentVariable("THAITTT_AZURE_KEY")!;
+        var region = options.Region;
+        var key = options.Key;
         var ssml = new XElement(Ssml + "speak", new XAttribute("version", "1.0"),
             new XAttribute(XNamespace.Xml + "lang", "th-TH"),
-            new XElement(Ssml + "voice", new XAttribute("name", voice), text));
+            new XElement(Ssml + "voice", new XAttribute("name", voice),
+                new XElement(Ssml + "prosody", new XAttribute("rate", (options.Rate * 10).ToString(System.Globalization.CultureInfo.InvariantCulture) + "%"), text)));
         using var request = new HttpRequestMessage(HttpMethod.Post,
             $"https://{region}.tts.speech.microsoft.com/cognitiveservices/v1");
         request.Headers.Add("Ocp-Apim-Subscription-Key", key);
         request.Headers.Add("X-Microsoft-OutputFormat", "riff-24khz-16bit-mono-pcm");
-        request.Headers.UserAgent.ParseAdd("ThaiTextToTalk/0.1");
+        request.Headers.UserAgent.ParseAdd("ThaiTextToTalk/0.2");
         request.Content = new StringContent(ssml.ToString(SaveOptions.DisableFormatting), Encoding.UTF8, "application/ssml+xml");
         using var response = await Http.SendAsync(request, token).ConfigureAwait(false);
         if (!response.IsSuccessStatusCode)
@@ -43,6 +44,7 @@ internal sealed class AzureSpeech
             using var reader = new WaveFileReader(stream);
             using var output = new WaveOutEvent();
             output.Init(reader);
+            output.Volume = options.Volume / 100f;
             output.Play();
             try
             {

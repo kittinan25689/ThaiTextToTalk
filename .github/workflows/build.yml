@@ -75,7 +75,7 @@ jobs:
           $verify = Join-Path $env:RUNNER_TEMP 'ThaiTextToTalk-verify'
           New-Item -ItemType Directory -Path $stage -Force | Out-Null
           Expand-Archive -Path $package.FullName -DestinationPath $verify -Force
-          foreach ($file in @('ThaiTextToTalk.dll', 'ThaiTextToTalk.json', 'Microsoft.Data.Sqlite.dll', 'e_sqlite3.dll', 'NAudio.Core.dll', 'NAudio.WinMM.dll')) {
+          foreach ($file in @('ThaiTextToTalk.dll', 'ThaiTextToTalk.json', 'Microsoft.Data.Sqlite.dll', 'e_sqlite3.dll', 'NAudio.Core.dll', 'NAudio.WinMM.dll', 'System.Speech.dll', 'System.Security.Cryptography.ProtectedData.dll')) {
             if (-not (Get-ChildItem -LiteralPath $verify -Recurse -File -Filter $file | Select-Object -First 1)) {
               throw "Missing required file in plugin package: $file"
             }
