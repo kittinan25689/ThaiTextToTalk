@@ -148,7 +148,7 @@ public sealed class Plugin : IDalamudPlugin
         }
     }
 
-    private void OnUpdate(IFramework _)
+    private void OnUpdate(IFramework frameworkContext)
     {
         if (disposed) return;
         if (manualTest)
