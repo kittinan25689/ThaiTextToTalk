@@ -34,7 +34,7 @@ internal sealed class SettingsWindow : Window
         {
             if (ImGui.Button("Detect voices"))
             {
-                try { localVoices = WindowsSpeech.Voices(); voiceStatus = localVoices.Length == 0 ? "No Thai SAPI voice found. Use Azure or install a compatible voice." : $"Found {localVoices.Length} Thai voice(s)."; }
+                try { localVoices = WindowsSpeech.Voices(); voiceStatus = localVoices.Length == 0 ? "No Thai SAPI voice found. Install a Thai speech voice in Windows Settings, or use Azure." : $"Found {localVoices.Length} Thai voice(s)."; }
                 catch { voiceStatus = "Unable to enumerate Windows speech voices."; }
             }
             ImGui.TextWrapped(voiceStatus);
@@ -77,10 +77,11 @@ internal sealed class SettingsWindow : Window
         if (ImGui.InputText("Database override", ref path, 1024)) settings.DbPath = path;
         if (ImGui.Button("Apply / Save settings")) plugin.ApplySettings();
         ImGui.TextWrapped(plugin.DatabaseStatus);
+        ImGui.TextWrapped("If the voice test works but dialogue is silent, check the Thai overlay and database status.");
         var ipc = settings.UseIpc;
         if (ImGui.Checkbox("Experimental IPC (requires compatible publisher)", ref ipc))
         { settings.UseIpc = ipc; plugin.ApplySettings(); }
-        ImGui.TextWrapped("Leave IPC off with stock Echoglossian; database mode is the supported fallback.");
+        ImGui.TextWrapped("Leave IPC OFF with stock Echoglossian. Enable Thai Talk / BattleTalk overlay. Runtime-only translations may not be saved to the database.");
         if (ImGui.Button("Test Thai voice")) plugin.TestSpeech();
         ImGui.SameLine();
         if (ImGui.Button("Stop")) plugin.StopSpeech();

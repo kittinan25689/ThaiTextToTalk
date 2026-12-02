@@ -23,18 +23,24 @@ public sealed class Settings : IPluginConfiguration
     {
         if (string.IsNullOrEmpty(ProtectedKey))
             return Environment.GetEnvironmentVariable("THAITTT_AZURE_KEY") ?? "";
-        try { return Encoding.UTF8.GetString(ProtectedData.Unprotect(Convert.FromBase64String(ProtectedKey), null, DataProtectionScope.CurrentUser)); }
+        try {
+            var plaintext = WindowsCredentials.Unprotect(Convert.FromBase64String(ProtectedKey));
+            try { return Encoding.UTF8.GetString(plaintext); }
+            finally { CryptographicOperations.ZeroMemory(plaintext); }
+        }
         catch (CryptographicException) { return ""; }
         catch (FormatException) { return ""; }
     }
 
     internal void SetKey(string key)
     {
-        ProtectedKey = string.IsNullOrWhiteSpace(key) ? "" :
-            Convert.ToBase64String(ProtectedData.Protect(Encoding.UTF8.GetBytes(key.Trim()), null, DataProtectionScope.CurrentUser));
+        if (string.IsNullOrWhiteSpace(key)) { ProtectedKey = ""; return; }
+        var plaintext = Encoding.UTF8.GetBytes(key.Trim());
+        try { ProtectedKey = Convert.ToBase64String(WindowsCredentials.Protect(plaintext)); }
+        finally { CryptographicOperations.ZeroMemory(plaintext); }
     }
 
-    internal SpeechOptions Snapshot() => new(Engine, Region.Trim().ToLowerInvariant(), GetKey(),
+    internal SpeechOptions Snapshot() => new(Engine, Region.Trim().ToLowerInvariant(), Engine == "Azure" ? GetKey() : "",
         Engine == "Windows" ? WindowsVoice : AzureVoice, Math.Clamp(Volume, 0, 100), Math.Clamp(Rate, -5, 5));
 }
 

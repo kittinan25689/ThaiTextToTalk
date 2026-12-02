@@ -1,8 +1,8 @@
-# ThaiTextToTalk — v0.2.0 prototype
+# ThaiTextToTalk — v0.2.1 prototype
 
 ปลั๊กอิน Dalamud สำหรับ FFXIV ที่อ่านข้อความแปลไทยจากฐานข้อมูล Echoglossian และส่งไปสร้างเสียงด้วย Azure Speech โดยไม่ต้องติดตั้ง TextToTalk ตัวเดิม ไม่แก้ไขไฟล์ของเกมหรือฐานข้อมูลของ Echoglossian
 
-**สถานะ:** v0.1 ผ่าน CI; v0.2 เพิ่ม Settings และ Windows Speech แต่ต้องผ่าน CI ก่อนเผยแพร่ และยังไม่ได้ทดสอบในเกม
+**สถานะ:** v0.1 ผ่าน CI; v0.2.1 แก้ packaging ของ v0.2, ใช้ native Windows DPAPI และอัปเดต SQLite bundle; ต้องผ่าน CI ก่อนเผยแพร่ และยังไม่ได้ทดสอบในเกม
 
 ## ติดตั้งผ่าน Dalamud
 
@@ -12,7 +12,7 @@
 https://raw.githubusercontent.com/kittinan25689/ThaiTextToTalk/refs/heads/main/pluginmaster.json
 ```
 
-กด + และ Save and Close จากนั้นเปิด `/xlplugins` ค้นหา ThaiTextToTalk และกด Install ต้องติดตั้ง Echoglossian เลือกภาษาไทย และเปิดหน้าต่างตั้งค่าด้วย /thaittt จากนั้นเลือก Windows หรือ Azure แล้วกด Test Thai voice และ Enable automatic speech. Windows ต้องมีเสียงภาษาไทยที่ SAPI มองเห็น ไม่จำเป็นต้องใช้ API key; หาก Detect voices ไม่พบ ให้ใช้ Azure. Azure key กรอกในเกมได้ (เก็บด้วย Windows DPAPI); ไม่ต้องใช้ PowerShell. เลือกเสียง ปรับ Volume / Speed และ Save ได้ในหน้าต่าง.
+กด + และ Save and Close จากนั้นเปิด `/xlplugins` ค้นหา ThaiTextToTalk และกด Install ต้องติดตั้ง Echoglossian เลือกภาษาไทย และเปิดหน้าต่างตั้งค่าด้วย /thaittt จากนั้นเลือก Windows หรือ Azure แล้วกด Test Thai voice และ Enable automatic speech. Windows ต้องมีเสียงภาษาไทยที่ SAPI มองเห็น (Windows Settings > Time & language > Speech > Manage voices > Add voices; เสียง Narrator/OneCore บางตัวไม่ปรากฏใน SAPI) ไม่จำเป็นต้องใช้ API key; หาก Detect voices ไม่พบ ให้ใช้ Azure. Azure key กรอกในเกมได้ (เก็บด้วย Windows DPAPI); ไม่ต้องใช้ PowerShell. เลือกเสียง ปรับ Volume / Speed และ Save ได้ในหน้าต่าง.
 
 ### การออกเวอร์ชันใหม่
 

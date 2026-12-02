@@ -39,7 +39,8 @@ public sealed class Plugin : IDalamudPlugin
     private Dialogue? candidate, current;
     private long nextPoll;
     private int stableTicks;
-    private bool disposed;
+    private volatile bool disposed;
+    private bool manualTest;
 
     public string Name => "ThaiTextToTalk";
 
@@ -49,8 +50,9 @@ public sealed class Plugin : IDalamudPlugin
         this.framework = framework; this.gui = gui; this.client = client;
         this.commands = commands; this.chat = chat; this.log = log;
         this.pi = pi;
-        settings = pi.GetPluginConfig() as Settings ?? new Settings();
-        if (string.IsNullOrEmpty(settings.ProtectedKey) && !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("THAITTT_AZURE_KEY")) && settings.Engine == "Windows")
+        var saved = pi.GetPluginConfig() as Settings;
+        settings = saved ?? new Settings();
+        if (saved is null && string.IsNullOrEmpty(settings.ProtectedKey) && !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("THAITTT_AZURE_KEY")) && settings.Engine == "Windows")
         { settings.Engine = "Azure"; settings.Region = Environment.GetEnvironmentVariable("THAITTT_AZURE_REGION") ?? settings.Region; }
         defaultDbPath = Environment.GetEnvironmentVariable("THAITTT_ECHO_DB") ??
             Path.GetFullPath(Path.Combine(pi.GetPluginConfigDirectory(), "..", "Echoglossian", "Echoglossian.db"));
@@ -90,6 +92,7 @@ public sealed class Plugin : IDalamudPlugin
         var options = settings.Snapshot();
         if (!options.Ready) { status = "Configure Azure key and region."; return; }
         Start(token => SpeakAsync("สวัสดี นักรบแห่งแสง ยินดีต้อนรับสู่การผจญภัยครั้งใหม่", options, token));
+        manualTest = true;
     }
 
     private Task SpeakAsync(string text, SpeechOptions options, CancellationToken token)
@@ -148,6 +151,12 @@ public sealed class Plugin : IDalamudPlugin
     private void OnUpdate(IFramework _)
     {
         if (disposed) return;
+        if (manualTest)
+        {
+            if (activeTask is { IsCompleted: false }) return;
+            manualTest = false;
+            while (ipcEvents.TryDequeue(out _)) { }
+        }
         ProcessIpc();
         if (!settings.Enabled || settings.UseIpc) return;
         var now = Environment.TickCount64;
@@ -197,6 +206,7 @@ public sealed class Plugin : IDalamudPlugin
 
     private async Task LookupAndSpeakAsync(Dialogue dialogue, TranslationCache lookup, SpeechOptions options, CancellationToken token)
     {
+        status = "Waiting for Echoglossian Thai translation";
         // Use only Echoglossian's persisted translations, never the original game text.
         var deadline = Environment.TickCount64 + 15000;
         while (Environment.TickCount64 < deadline)
@@ -213,7 +223,8 @@ public sealed class Plugin : IDalamudPlugin
             }
             await Task.Delay(350, token).ConfigureAwait(false);
         }
-        status = "No cached Thai translation found for this line.";
+        token.ThrowIfCancellationRequested();
+        status = "No cached Thai translation found for this line. Check Thai overlay and disable runtime-only dialogue context if applicable.";
         log.Debug("[ThaiTTT] No matching cached Thai translation for current line.");
     }
 
@@ -232,6 +243,7 @@ public sealed class Plugin : IDalamudPlugin
 
     private void CancelActive()
     {
+        manualTest = false;
         var source = active; var task = activeTask;
         active = null; activeTask = null;
         if (source is null) return;

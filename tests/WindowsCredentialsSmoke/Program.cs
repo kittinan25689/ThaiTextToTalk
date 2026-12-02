@@ -1,0 +1,10 @@
+using ThaiTextToTalk;
+using System.Text;
+using System.Security.Cryptography;
+var original = Encoding.UTF8.GetBytes("test-key-123-ภาษาไทย");
+var encrypted = WindowsCredentials.Protect(original);
+if (encrypted.AsSpan().SequenceEqual(original)) throw new Exception("Unencrypted output");
+var decrypted = WindowsCredentials.Unprotect(encrypted);
+if (!decrypted.AsSpan().SequenceEqual(original)) throw new Exception("DPAPI round-trip failed");
+CryptographicOperations.ZeroMemory(decrypted);
+Console.WriteLine("Current-user DPAPI round-trip passed.");
